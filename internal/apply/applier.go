@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/letwir/flac_tagger/internal/config"
+	"github.com/letwir/flac_tagger/internal/diff"
 	"github.com/letwir/flac_tagger/internal/flac"
 	"github.com/letwir/flac_tagger/internal/model"
 	"github.com/letwir/flac_tagger/internal/store"
@@ -39,10 +40,20 @@ func ApplyAlbumChanges(st *store.Store, cfg config.Config, albumID int64) (Apply
 		switch tr.Status {
 		case model.StatusApproved:
 			props, err := st.GetProposalsByTrack(tr.ID)
-			if err != nil || len(props) == 0 {
+			if err != nil {
+				return res, fmt.Errorf("load proposals for track %d: %w", tr.ID, err)
+			}
+			if len(props) == 0 {
 				continue
 			}
-			upd = props[0].Proposed.Clone()
+			chosen := props[0]
+			for _, p := range props {
+				if p.CandidateIdx == tr.SelectedCand {
+					chosen = p
+					break
+				}
+			}
+			upd = diff.SanitizeProposal(tr.Tags, chosen.Proposed)
 			// Append COMMENT as multi-value tags without erasing existing COMMENT entries
 			if newComments := upd.Get("COMMENT"); len(newComments) > 0 {
 				merged := append(tr.Tags.Get("COMMENT"), newComments...)
@@ -104,10 +115,14 @@ func ApplyAlbumChanges(st *store.Store, cfg config.Config, albumID int64) (Apply
 	}
 
 	for _, id := range appliedTrackIDs {
-		_ = st.UpdateTrackStatus(id, model.StatusApplied)
+		if err := st.UpdateTrackStatus(id, model.StatusApplied); err != nil {
+			return res, fmt.Errorf("update track %d status: %w", id, err)
+		}
 	}
 	if res.FilesModified > 0 {
-		_ = st.UpdateAlbumStatus(albumID, model.StatusApplied)
+		if err := st.UpdateAlbumStatus(albumID, model.StatusApplied); err != nil {
+			return res, fmt.Errorf("update album %d status: %w", albumID, err)
+		}
 	}
 
 	return res, nil
@@ -135,7 +150,7 @@ func UndoLatestBatch(st *store.Store, metaflacPath string) (int, error) {
 			if err := json.Unmarshal([]byte(rec.RawTagsJSON), &tags); err != nil {
 				return restored, fmt.Errorf("unmarshal backup tags %s: %w", rec.FilePath, err)
 			}
-			if err := flac.WriteMultiValueTags(metaflacPath, rec.FilePath, tags); err != nil {
+			if err := flac.RestoreAllTags(metaflacPath, rec.FilePath, tags); err != nil {
 				return restored, fmt.Errorf("restore tags %s: %w", rec.FilePath, err)
 			}
 		}

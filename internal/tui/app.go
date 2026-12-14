@@ -144,6 +144,12 @@ func (m *AppModel) loadSelectedAlbumTracks() {
 		props, err := m.store.GetProposalsByTrack(tr.ID)
 		if err == nil {
 			m.proposals[tr.ID] = props
+			for i, p := range props {
+				if p.CandidateIdx == tr.SelectedCand {
+					m.selectedCand[tr.ID] = i
+					break
+				}
+			}
 		}
 	}
 }
@@ -356,8 +362,11 @@ func (m *AppModel) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.mode = modeTracks
 		} else if m.mode == modeTracks && len(m.tracks) > 0 {
 			tr := &m.tracks[m.trackCursor]
+			if err := m.store.UpdateTrackStatus(tr.ID, model.StatusApproved); err != nil {
+				m.statusMsg = fmt.Sprintf("DB保存エラー: %v", err)
+				return m, nil
+			}
 			tr.Status = model.StatusApproved
-			_ = m.store.UpdateTrackStatus(tr.ID, model.StatusApproved)
 			m.statusMsg = fmt.Sprintf("承認: Track %02d %s", tr.TrackNumber, tr.Title)
 			if m.trackCursor < len(m.tracks)-1 {
 				m.trackCursor++
@@ -378,9 +387,17 @@ func (m *AppModel) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			tr := &m.tracks[m.trackCursor]
 			props := m.proposals[tr.ID]
 			if idx < len(props) {
+				if err := m.store.SelectCandidate(tr.ID, props[idx].CandidateIdx); err != nil {
+					m.statusMsg = fmt.Sprintf("候補選択DB保存エラー: %v", err)
+					return m, nil
+				}
+				if err := m.store.UpdateTrackStatus(tr.ID, model.StatusApproved); err != nil {
+					m.statusMsg = fmt.Sprintf("承認DB保存エラー: %v", err)
+					return m, nil
+				}
 				m.selectedCand[tr.ID] = idx
+				tr.SelectedCand = props[idx].CandidateIdx
 				tr.Status = model.StatusApproved
-				_ = m.store.UpdateTrackStatus(tr.ID, model.StatusApproved)
 				m.statusMsg = fmt.Sprintf("候補%dを選択＆承認: Track %02d", idx+1, tr.TrackNumber)
 			} else {
 				m.statusMsg = fmt.Sprintf("候補%dは存在しません", idx+1)
@@ -399,8 +416,11 @@ func (m *AppModel) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.statusMsg = "ジャンル絞込を解除しました"
 		} else if m.mode == modeTracks && len(m.tracks) > 0 {
 			tr := &m.tracks[m.trackCursor]
+			if err := m.store.UpdateTrackStatus(tr.ID, model.StatusRejected); err != nil {
+				m.statusMsg = fmt.Sprintf("DB保存エラー: %v", err)
+				return m, nil
+			}
 			tr.Status = model.StatusRejected
-			_ = m.store.UpdateTrackStatus(tr.ID, model.StatusRejected)
 			m.statusMsg = fmt.Sprintf("拒否(現状維持): Track %02d %s", tr.TrackNumber, tr.Title)
 		}
 
@@ -413,8 +433,11 @@ func (m *AppModel) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "?", "/":
 		if m.mode == modeTracks && len(m.tracks) > 0 {
 			tr := &m.tracks[m.trackCursor]
+			if err := m.store.UpdateTrackStatus(tr.ID, model.StatusHold); err != nil {
+				m.statusMsg = fmt.Sprintf("DB保存エラー: %v", err)
+				return m, nil
+			}
 			tr.Status = model.StatusHold
-			_ = m.store.UpdateTrackStatus(tr.ID, model.StatusHold)
 			m.statusMsg = fmt.Sprintf("保留(HOLDタグ予約): Track %02d %s", tr.TrackNumber, tr.Title)
 			if m.trackCursor < len(m.tracks)-1 {
 				m.trackCursor++
@@ -482,7 +505,9 @@ func (m *AppModel) runResearchCmd(alb model.Album) tea.Cmd {
 			return researchDoneMsg{albumID: alb.ID, err: err}
 		}
 		for _, p := range proposals {
-			_ = m.store.SaveProposal(p)
+			if err := m.store.SaveProposal(p); err != nil {
+				return researchDoneMsg{albumID: alb.ID, err: fmt.Errorf("DB保存エラー: %w", err)}
+			}
 		}
 		return researchDoneMsg{albumID: alb.ID, count: len(proposals), pageCount: len(pages)}
 	}

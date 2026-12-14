@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/letwir/flac_tagger/internal/config"
+	"github.com/letwir/flac_tagger/internal/diff"
 	"github.com/letwir/flac_tagger/internal/model"
 	"github.com/letwir/flac_tagger/internal/search"
 )
@@ -285,12 +287,80 @@ Strict Confidence & Cross-Verification Rules:
 		}
 		if err == nil {
 			if props2, err2 := ParseAlbumProposalJSON(fixed, tracks, modelName); err2 == nil {
-				return props2, nil
+				return verifyAndSanitizeProposals(props2, tracks, pages), nil
 			}
 		}
 		return nil, parseErr
 	}
-	return props, nil
+	return verifyAndSanitizeProposals(props, tracks, pages), nil
+}
+
+// verifyAndSanitizeProposals enforces deterministic Go-side guardrails:
+// 1. DATE precision downgrade prevention (YYYY-MM-DD -> YYYY blocked).
+// 2. EvidenceURLs restricted strictly to URLs actually fetched in `pages` (prevents hallucinated URLs).
+// 3. Confidence capped by actual distinct fetched source hosts (0 -> low, 1 -> medium, >=2 -> high allowed).
+func verifyAndSanitizeProposals(props []model.TrackProposal, tracks []model.Track, pages []search.FetchedPage) []model.TrackProposal {
+	trackByID := make(map[int64]model.Track, len(tracks))
+	for _, tr := range tracks {
+		trackByID[tr.ID] = tr
+	}
+
+	allowedURLs := make(map[string]bool, len(pages))
+	distinctHosts := make(map[string]bool)
+	for _, p := range pages {
+		u := strings.TrimSpace(p.URL)
+		if u == "" {
+			continue
+		}
+		allowedURLs[u] = true
+		if parsed, err := url.Parse(u); err == nil && parsed.Host != "" {
+			distinctHosts[strings.ToLower(parsed.Host)] = true
+		}
+	}
+
+	maxConf := model.ConfidenceLow
+	if len(distinctHosts) >= 2 {
+		maxConf = model.ConfidenceHigh
+	} else if len(distinctHosts) == 1 {
+		maxConf = model.ConfidenceMedium
+	}
+
+	for i := range props {
+		if tr, ok := trackByID[props[i].TrackID]; ok {
+			props[i].Proposed = diff.SanitizeProposal(tr.Tags, props[i].Proposed)
+		}
+
+		// Filter evidence URLs against actually fetched pages
+		verifiedURLs := make([]string, 0, len(props[i].EvidenceURLs))
+		for _, u := range props[i].EvidenceURLs {
+			u = strings.TrimSpace(u)
+			if allowedURLs[u] {
+				verifiedURLs = append(verifiedURLs, u)
+			}
+		}
+		props[i].EvidenceURLs = verifiedURLs
+
+		// Cap confidence by actual source count
+		props[i].Confidence = capConfidence(props[i].Confidence, maxConf)
+	}
+	return props
+}
+
+func capConfidence(actual, limit model.Confidence) model.Confidence {
+	rank := func(c model.Confidence) int {
+		switch c {
+		case model.ConfidenceHigh:
+			return 3
+		case model.ConfidenceMedium:
+			return 2
+		default:
+			return 1
+		}
+	}
+	if rank(actual) > rank(limit) {
+		return limit
+	}
+	return actual
 }
 
 func (c *OllamaClient) callOpenAIChat(ctx context.Context, modelName string, messages []chatMessage) (string, error) {

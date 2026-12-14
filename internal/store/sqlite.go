@@ -64,15 +64,16 @@ CREATE TABLE IF NOT EXISTS albums (
 );
 
 CREATE TABLE IF NOT EXISTS tracks (
-	id           INTEGER PRIMARY KEY AUTOINCREMENT,
-	album_id     INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
-	file_path    TEXT NOT NULL,
-	has_cuesheet INTEGER NOT NULL DEFAULT 0,
-	track_number INTEGER NOT NULL DEFAULT 1,
-	title        TEXT NOT NULL DEFAULT '',
-	artist       TEXT NOT NULL DEFAULT '',
-	tags_json    TEXT NOT NULL DEFAULT '{}',
-	status       TEXT NOT NULL DEFAULT 'pending',
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	album_id      INTEGER NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+	file_path     TEXT NOT NULL,
+	has_cuesheet  INTEGER NOT NULL DEFAULT 0,
+	track_number  INTEGER NOT NULL DEFAULT 1,
+	title         TEXT NOT NULL DEFAULT '',
+	artist        TEXT NOT NULL DEFAULT '',
+	tags_json     TEXT NOT NULL DEFAULT '{}',
+	status        TEXT NOT NULL DEFAULT 'pending',
+	selected_cand INTEGER NOT NULL DEFAULT 1,
 	UNIQUE(file_path, track_number)
 );
 
@@ -104,8 +105,12 @@ CREATE INDEX IF NOT EXISTS idx_proposals_track_id ON proposals(track_id);
 CREATE INDEX IF NOT EXISTS idx_albums_title ON albums(title);
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist);
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	// Idempotent migration for existing databases created before selected_cand was added
+	_, _ = s.db.Exec(`ALTER TABLE tracks ADD COLUMN selected_cand INTEGER NOT NULL DEFAULT 1`)
+	return nil
 }
 
 func (s *Store) IsFileUnchanged(filePath string, mtimeUnix, sizeBytes int64) (bool, error) {
@@ -306,7 +311,7 @@ func (s *Store) ListAlbums(filter string, limit int) ([]model.Album, error) {
 
 func (s *Store) ListTracksByAlbum(albumID int64) ([]model.Track, error) {
 	rows, err := s.db.Query(`
-		SELECT id, album_id, file_path, has_cuesheet, track_number, title, artist, tags_json, status
+		SELECT id, album_id, file_path, has_cuesheet, track_number, title, artist, tags_json, status, selected_cand
 		FROM tracks
 		WHERE album_id = ?
 		ORDER BY track_number, file_path
@@ -321,16 +326,29 @@ func (s *Store) ListTracksByAlbum(albumID int64) ([]model.Track, error) {
 		var t model.Track
 		var hasCue int
 		var tagsJSON, status string
-		if err := rows.Scan(&t.ID, &t.AlbumID, &t.FilePath, &hasCue, &t.TrackNumber, &t.Title, &t.Artist, &tagsJSON, &status); err != nil {
+		if err := rows.Scan(&t.ID, &t.AlbumID, &t.FilePath, &hasCue, &t.TrackNumber, &t.Title, &t.Artist, &tagsJSON, &status, &t.SelectedCand); err != nil {
 			return nil, err
+		}
+		if t.SelectedCand <= 0 {
+			t.SelectedCand = 1
 		}
 		t.HasCueSheet = hasCue != 0
 		t.Status = model.ReviewStatus(status)
 		t.Tags = make(model.TagSet)
-		_ = json.Unmarshal([]byte(tagsJSON), &t.Tags)
+		if err := json.Unmarshal([]byte(tagsJSON), &t.Tags); err != nil {
+			return nil, fmt.Errorf("unmarshal tags_json for track %d: %w", t.ID, err)
+		}
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) SelectCandidate(trackID int64, candIdx int) error {
+	if candIdx <= 0 {
+		candIdx = 1
+	}
+	_, err := s.db.Exec(`UPDATE tracks SET selected_cand = ? WHERE id = ?`, candIdx, trackID)
+	return err
 }
 
 func (s *Store) SaveProposal(p model.TrackProposal) error {

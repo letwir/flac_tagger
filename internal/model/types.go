@@ -99,15 +99,16 @@ type Album struct {
 }
 
 type Track struct {
-	ID          int64
-	AlbumID     int64
-	FilePath    string
-	HasCueSheet bool
-	TrackNumber int // 1-based track number
-	Title       string
-	Artist      string
-	Tags        TagSet
-	Status      ReviewStatus
+	ID           int64
+	AlbumID      int64
+	FilePath     string
+	HasCueSheet  bool
+	TrackNumber  int // 1-based track number
+	Title        string
+	Artist       string
+	Tags         TagSet
+	Status       ReviewStatus
+	SelectedCand int // 1-based candidate index selected by user
 }
 
 // TrackProposal represents an LLM-extracted candidate for a single track.

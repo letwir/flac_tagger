@@ -33,6 +33,32 @@ func HasAnyDiff(diffs []model.FieldDiff) bool {
 	return false
 }
 
+// SanitizeProposal enforces deterministic safety rules in Go (not relying solely on LLM prompts):
+// - Never downgrade DATE precision (e.g. YYYY-MM-DD -> YYYY or YYYY-MM).
+func SanitizeProposal(current, proposed model.TagSet) model.TagSet {
+	out := proposed.Clone()
+	curDate := strings.TrimSpace(current.First("DATE"))
+	propDate := strings.TrimSpace(out.First("DATE"))
+	if curDate != "" && propDate != "" && datePrecision(propDate) < datePrecision(curDate) {
+		delete(out, "DATE")
+	}
+	return out
+}
+
+func datePrecision(d string) int {
+	d = strings.TrimSpace(d)
+	switch {
+	case len(d) >= 10 && d[4] == '-' && d[7] == '-':
+		return 3 // YYYY-MM-DD
+	case len(d) >= 7 && d[4] == '-':
+		return 2 // YYYY-MM
+	case len(d) >= 4:
+		return 1 // YYYY
+	default:
+		return 0
+	}
+}
+
 func equalNormalized(a, b []string) bool {
 	na := normalizeSlice(a)
 	nb := normalizeSlice(b)

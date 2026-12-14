@@ -1,7 +1,7 @@
 # Binaries
 *.exe
 *.exe~
-flac-tagger
+/flac-tagger
 
 # Local state & config
 *.db

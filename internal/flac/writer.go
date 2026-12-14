@@ -53,6 +53,45 @@ func WriteMultiValueTags(metaflacPath, filePath string, updates model.TagSet) er
 	return nil
 }
 
+// RestoreAllTags replaces all Vorbis Comments in a 1-track-1-file FLAC with the exact backup snapshot,
+// ensuring any newly added tags (such as TAGGER_STATUS=HOLD) are completely removed on Undo.
+func RestoreAllTags(metaflacPath, filePath string, originalTags model.TagSet) error {
+	if metaflacPath == "" {
+		metaflacPath = "metaflac"
+	}
+	var importBuf bytes.Buffer
+	for key, vals := range originalTags {
+		k := strings.ToUpper(strings.TrimSpace(key))
+		if k == "" {
+			continue
+		}
+		for _, v := range vals {
+			v = strings.TrimSpace(v)
+			if v != "" {
+				importBuf.WriteString(k)
+				importBuf.WriteByte('=')
+				importBuf.WriteString(v)
+				importBuf.WriteByte('\n')
+			}
+		}
+	}
+
+	args := []string{"--no-utf8-convert", "--remove-all-tags"}
+	if importBuf.Len() > 0 {
+		args = append(args, "--import-tags-from=-")
+	}
+	args = append(args, filePath)
+
+	cmd := exec.Command(metaflacPath, args...)
+	cmd.Stdin = &importBuf
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("metaflac restore failed for %s: %w (%s)", filePath, err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 // WriteCueSheet replaces the embedded CUESHEET Vorbis Comment in a FLAC file safely
 // using a temporary file for --set-tag-from-file so newlines are preserved intact.
 func WriteCueSheet(metaflacPath, filePath, newCueSheet string) error {
