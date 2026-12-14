@@ -1,0 +1,24 @@
+# flac_tagger 設定ファイル例
+# このファイルを config.toml にコピーして必要に応じて編集してください。
+
+music_root = "M:\\Music\\album"
+db_path = "flac_tagger.db"
+metaflac_path = "metaflac"
+
+[ollama]
+base_url = "http://llama-server:11434"
+api_key = "" # 認証が必要な場合はここに設定（または環境変数 FLAC_TAGGER_API_KEY）
+model = "auto" # /v1/models または /api/tags から qwen4 系を優先して自動選択
+timeout_seconds = 180
+
+[search]
+enabled = true
+max_results = 5
+max_pages_to_fetch = 3
+page_max_chars = 6000
+timeout_seconds = 15
+user_agent = "flac-tagger/0.1 (+https://github.com/letwir/flac_tagger)"
+
+[tags]
+hold_tag_key = "TAGGER_STATUS"
+hold_tag_value = "HOLD"

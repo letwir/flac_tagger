@@ -1,0 +1,15 @@
+# Binaries
+*.exe
+*.exe~
+flac-tagger
+
+# Local state & config
+*.db
+*.db-shm
+*.db-wal
+config.toml
+
+# Test artifacts
+*.test
+*.out
+coverage.html
